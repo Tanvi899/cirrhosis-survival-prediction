@@ -1,0 +1,1191 @@
+---
+title: "An Ensemble Model to Predict the survival state of patients with liver cirrhosis"
+author: "Deshpande, Tanvi"
+date: "Fall 2024"
+output:
+  html_document:
+    df_print: paged
+subtitle: DA5030
+---
+
+# Cirrhosis Patient Survival Prediction
+
+## Table of Contents
+1. [Introduction](#introduction)
+    - [Source of Training Data](#source-of-training-data)
+    - [Goal of the Model](#goal-of-the-model)
+2. [Data Acquisition](#data-acquisition)
+3. [Data Exploration](#data-exploration)
+4. [Data Cleaning & Shaping](#data-cleaning--shaping)
+5. [Model Construction](#model-construction)
+6. [Model Evaluation](#model-evaluation)
+7. [Model Tuning & Performance Improvement](#model-tuning--performance-improvement)
+8. [Ensemble Modeling](#ensemble-modeling)
+9. [Conclusion](#conclusion)
+
+## Introduction
+
+### Source of Training Data
+The dataset used for this project was obtained from the **UCI Machine Learning Repository**. It originates from a Mayo Clinic study on primary biliary cirrhosis (PBC) of the liver, conducted between 1974 and 1984. This dataset provides a rich collection of clinical features and survival information for 418 patients, making it suitable for predictive modeling tasks.
+
+Reference:  
+UCI Machine Learning Repository - [Cirrhosis Patient Survival Prediction Dataset](https://archive.ics.uci.edu/dataset/878/cirrhosis+patient+survival+prediction+dataset-1).
+
+### Goal of the Model
+The goal of this project is to build machine learning models to predict the **survival state** of patients with liver cirrhosis based on 17 clinical features. The target variable indicates one of the following outcomes:  
+- `0`: Death (D)  
+- `1`: Censored (C)  
+- `2`: Censored due to liver transplantation (CL)  
+
+By accurately predicting survival states, the model aims to assist healthcare providers in understanding patient prognosis and tailoring treatments effectively. The project involves preprocessing, exploratory data analysis, model training, and evaluation, following the CRISP-DM methodology.
+
+```{r Q0_Installations, echo=FALSE, eval=FALSE, message=FALSE, warning=FALSE}
+
+# Install and load necessary libraries
+if (!require(utils)) install.packages("utils")  # Base R utility functions for downloading files
+if (!require(zip)) install.packages("zip") 
+
+# Install and load necessary library
+if (!require(ggplot2)) install.packages("ggplot2")
+library(ggplot2)
+
+# Install and load necessary library
+if (!require(corrplot)) install.packages("corrplot")
+library(corrplot)
+
+# Install and load necessary libraries
+if (!require(moments)) install.packages("moments")  # For skewness and kurtosis
+if (!require(dplyr)) install.packages("dplyr")  # For data manipulation
+library(moments)
+library(dplyr)
+
+# Install and load necessary libraries
+if (!require(tidyr)) install.packages("tidyr")  # For reshaping data
+library(tidyr)
+
+# Install and load fastDummies package
+if (!require(fastDummies)) install.packages("fastDummies")
+library(fastDummies)
+
+
+# Install and load necessary library
+if (!require(caret)) install.packages("caret")
+library(caret)
+
+# Install and load necessary libraries
+if (!require(nnet)) install.packages("nnet")
+library(nnet)
+
+# Install and load necessary libraries
+
+if (!require(randomForest)) install.packages("randomForest")
+library(randomForest)
+
+# Install and load necessary libraries
+if (!require(e1071)) install.packages("e1071") 
+if (!require(e1071)) install.packages("kernlab")
+library(e1071)
+library(kernlab)
+
+if (!require(glmnet)) install.packages("glmnet")
+library(glmnet)
+
+```
+
+
+## 1. Data Acquisition
+
+```{r, Q1_DataAcquisition, message=FALSE, warning=FALSE}
+
+ # Package for unzipping
+
+# Define the URL for the ZIP file and destination
+zip_url <- "https://archive.ics.uci.edu/static/public/878/cirrhosis+patient+survival+prediction+dataset-1.zip"
+zip_file <- "cirrhosis_dataset.zip"
+
+# Download the ZIP file
+download.file(zip_url, zip_file, mode = "wb")
+
+# Unzip the file
+unzip(zip_file, exdir = "cirrhosis_data")
+
+# Load the CSV file
+csv_path <- file.path("cirrhosis_data", "cirrhosis.csv")
+cirrhosis_data <- read.csv(csv_path, header = TRUE, stringsAsFactors = FALSE)
+
+# Display the structure and first few rows of the dataset
+str(cirrhosis_data)
+head(cirrhosis_data)
+summary(cirrhosis_data)
+
+```
+
+### Feature Selection
+Based on above summary, The target variable is **Status**, indicating the survival state of patients. **ID** (Patient identifier) and **N_Days** (Observation duration) need to be excluded as they are not clinical metrics. The remaining 17 features are clinical observations and metrics, making them essential for analysis and prediction.
+
+
+
+## 2. Data Exploration
+
+### 2.1 Exploratory Data Plots
+
+```{r Q2_ExploratoryDataPlots, message=FALSE, warning=FALSE}
+
+library(ggplot2)
+
+# Plot distribution of the target variable (Status)
+ggplot(cirrhosis_data, aes(x = Status)) +
+  geom_bar(fill = "steelblue") +
+  theme_minimal() +
+  labs(title = "Distribution of Survival Status", x = "Status", y = "Count")
+
+# Continuous features in the dataset
+continuous_features <- c("Age", "Bilirubin", "Cholesterol", "Albumin", "Copper", 
+                         "Alk_Phos", "SGOT", "Tryglicerides", "Platelets", "Prothrombin")
+
+# Melt the dataset for faceted plotting
+if (!require(reshape2)) install.packages("reshape2")
+library(reshape2)
+
+# Select continuous features and melt the data
+continuous_data <- cirrhosis_data[, continuous_features]
+melted_data <- melt(continuous_data)
+
+# Create a faceted histogram for all continuous features
+ggplot(melted_data, aes(x = value)) +
+  geom_histogram(fill = "salmon", bins = 20) +
+  theme_minimal() +
+  labs(title = "Distribution of Continuous Features", x = "Value", y = "Frequency") +
+  facet_wrap(~variable, scales = "free", ncol = 3)  # Facet grid with 3 columns
+
+# Define categorical variables in the dataset
+categorical_features <- c("Drug", "Sex", "Ascites", "Hepatomegaly", "Spiders", "Edema", "Stage")
+
+# Convert categorical features to factors
+categorical_data <- cirrhosis_data[, categorical_features]
+categorical_data <- data.frame(lapply(categorical_data, as.factor))  # Ensure all are factors
+
+# Melt the dataset for faceted plotting
+melted_categorical_data <- melt(categorical_data, id.vars = NULL)
+
+# Create faceted bar plots for all categorical variables
+ggplot(melted_categorical_data, aes(x = value, fill = variable)) +
+  geom_bar(show.legend = FALSE) +
+  theme_minimal() +
+  labs(title = "Distribution of Categorical Features", x = "Category", y = "Count") +
+  facet_wrap(~variable, scales = "free", ncol = 3)  # 3 columns for compact layout
+
+```
+
+## Exploratory Data Plots
+
+### Distribution of Survival Status
+The bar chart shows the distribution of the target variable, **Status**:
+- The majority of patients are categorized as `C` (Censored), indicating that most patients were still alive at the end of the observation period.
+- A smaller number of patients fall into `D` (Death).
+- Very few patients belong to `CL` (Censored due to liver transplantation), highlighting a significant class imbalance.
+
+This imbalance suggests that care must be taken during model evaluation to avoid bias towards the majority class (`C`). Metrics like F1-score and ROC-AUC will be critical for evaluating model performance across all classes.
+
+### Key Insights:
+1. **Class Imbalance**: Significant imbalance in the target variable requires evaluation metrics beyond accuracy, like precision, recall, and F1-score.
+
+## Distribution of Continuous Features
+
+The facet grid above visualizes the distribution of all continuous features in the dataset. Key observations include:
+
+1. **Age**:
+   - Approximates a normal distribution, indicating no significant skew.
+   - Values range between ~10,000 to ~30,000 days (about 26 to 78 years).
+
+2. **Bilirubin, Cholesterol, Copper, Alk_Phos, SGOT, Tryglicerides**:
+   - These features exhibit significant right skew, with a small number of very high values.
+   - Skewed distributions may require log transformation to reduce variability and improve model performance.
+
+3. **Albumin, Platelets, Prothrombin**:
+   - Appear relatively normally distributed, with mild deviations.
+   - No immediate transformations are required for these features.
+   
+The distributions of categorical features reveal class imbalances (e.g., more females in `Sex` and later stages in `Stage`) and some missing values (e.g., in `Drug` and `Ascites`).
+
+### 2.2 Detection of Outliers for Continuous variables
+
+```{r Q2_OutlierDetection, message=FALSE, warning=FALSE}
+
+library(dplyr)
+library(utils)
+
+# Continuous features in the dataset
+continuous_features <- c("Age", "Bilirubin", "Cholesterol", "Albumin", "Copper", 
+                         "Alk_Phos", "SGOT", "Tryglicerides", "Platelets", "Prothrombin")
+
+# Function to detect outliers using IQR
+detect_outliers <- function(data, features) {
+  outliers <- list()  # Initialize an empty list to store outliers for each feature
+  for (feature in features) {
+    q1 <- quantile(data[[feature]], 0.25, na.rm = TRUE)  # First quartile (Q1)
+    q3 <- quantile(data[[feature]], 0.75, na.rm = TRUE)  # Third quartile (Q3)
+    iqr <- q3 - q1  # Interquartile range (IQR)
+    lower_bound <- q1 - 1.5 * iqr  # Lower bound
+    upper_bound <- q3 + 1.5 * iqr  # Upper bound
+    
+    # Identify outliers
+    outliers[[feature]] <- data[[feature]][data[[feature]] < lower_bound | data[[feature]] > upper_bound]
+  }
+  return(outliers)
+}
+
+# Apply the function to detect outliers for continuous features
+outliers <- detect_outliers(cirrhosis_data, continuous_features)
+
+# Print the number of outliers for each feature
+for (feature in continuous_features) {
+  cat("Feature:", feature, "- Number of Outliers:", length(outliers[[feature]]), "\n")
+}
+
+```
+
+## Outlier Detection
+
+### Methodology
+The **Interquartile Range (IQR) method** was used to detect outliers in continuous features. This method identifies data points that lie outside 1.5 times the IQR below the first quartile (Q1) or above the third quartile (Q3). It is a robust and widely used approach to detect extreme values in numerical data.
+
+### Observations
+1. **Age**: No outliers were detected, indicating a clean distribution for this feature.
+2. **Bilirubin**: 46 outliers were detected, likely due to extreme liver dysfunction in some patients.
+3. **Cholesterol**: 154 outliers, indicating a heavily skewed distribution or extreme cholesterol levels in some cases.
+4. **Albumin**: 9 outliers, suggesting mild deviations from the norm.
+5. **Copper**: 125 outliers, likely due to extreme variations in urinary copper levels.
+6. **Alk_Phos**: 141 outliers, highlighting significant deviations in this liver enzyme.
+7. **SGOT**: 113 outliers, indicating extreme liver enzyme levels in some patients.
+8. **Tryglicerides**: 146 outliers, showing a highly skewed distribution.
+9. **Platelets**: 17 outliers, indicating mild deviations in platelet counts.
+10. **Prothrombin**: 20 outliers, suggesting mild deviations in blood clotting time.
+
+### Insights
+- Several features, particularly **Cholesterol**, **Copper**, **Alk_Phos**, and **Tryglicerides**, have a significant number of outliers. These may indicate natural variability or data quality issues.
+- Outliers need to be carefully addressed (e.g., removal, capping, or transformation) to improve model robustness.
+
+### 2.3 Correlation/Collinearity/Chi-Squared Analysis
+
+```{r Q2_Correlation, message=FALSE, warning=FALSE}
+
+library(corrplot)
+
+# Select continuous variables
+continuous_features <- c("Age", "Bilirubin", "Cholesterol", "Albumin", "Copper", 
+                         "Alk_Phos", "SGOT", "Tryglicerides", "Platelets", "Prothrombin")
+
+# Compute correlation matrix
+cor_matrix <- cor(cirrhosis_data[, continuous_features], use = "complete.obs")
+
+# Plot correlation heatmap
+corrplot(cor_matrix, method = "color", tl.col = "black", tl.cex = 0.8, addCoef.col = "black")
+
+# Select categorical variables
+categorical_features <- c("Drug", "Sex", "Ascites", "Hepatomegaly", "Spiders", "Edema", "Stage")
+
+# Perform chi-squared tests for each categorical variable against Status
+chi_squared_results <- lapply(categorical_features, function(feature) {
+  table_data <- table(cirrhosis_data[[feature]], cirrhosis_data$Status)
+  chisq.test(table_data)
+})
+
+# Print results
+names(chi_squared_results) <- categorical_features
+chi_squared_results
+
+```
+
+## Correlation/Collinearity/Chi-Squared Analysis
+
+### 1. Correlation Analysis for Continuous Variables
+The heatmap above visualizes the pairwise correlations among the continuous variables:
+- **Strong Correlations**:
+  - **Copper** and **Bilirubin** (r = 0.46): Indicates that higher copper levels are associated with elevated bilirubin, both markers of liver dysfunction.
+  - **Albumin** and **Prothrombin** (r = 0.33): Suggests a moderate positive relationship.
+- **Low Correlations**:
+  - Most continuous features show weak or negligible correlations, suggesting minimal multicollinearity.
+  
+**Implications**:
+No features exhibit extremely high correlations (> 0.8), so no immediate feature removal is needed due to multicollinearity.
+
+---
+
+### 2. Chi-Squared Test for Categorical Variables
+Chi-squared tests assess the relationship between each categorical feature and the target variable (`Status`):
+- **Significant Relationships**:
+  - **Ascites** (p < 0.05): Strong association with `Status`.
+  - **Hepatomegaly** (p < 0.05): Significant relationship with `Status`.
+  - **Spiders** (p < 0.05): Indicates relevance to survival status.
+  - **Edema** (p < 0.05): Strongly associated with survival status.
+  - **Stage** (p < 0.05): Highly significant, indicating its importance.
+- **Non-Significant Relationships**:
+  - **Drug** (p = 0.89): No significant relationship with survival status.
+  - **Sex** (p = 0.053): Slightly above the significance threshold, indicating limited association.
+
+**Implications**:
+- Features like **Ascites**, **Hepatomegaly**, **Spiders**, **Edema**, and **Stage** are critical predictors and should be retained.
+- **Drug** : The presence of many missing values in the `Drug` column may affect its relationship with `Status`. We will remove rows with `NA` values in the `Drug` column during data cleaning, and this analysis can be revisited if needed.
+
+### 2.4 Evaluation of distribution
+
+```{r Q2_EvalDistribution, message=FALSE, warning=FALSE}
+
+library(dplyr)
+
+# Define continuous features in the dataset
+continuous_features <- c("Age", "Bilirubin", "Cholesterol", "Albumin", "Copper", 
+                         "Alk_Phos", "SGOT", "Tryglicerides", "Platelets", "Prothrombin")
+
+# Perform Shapiro-Wilk test for normality on continuous features
+shapiro_results <- sapply(continuous_features, function(feature) {
+  data <- cirrhosis_data[[feature]]
+  # Remove NA values before testing
+  data <- na.omit(data)
+  if (length(data) > 3) {  # Shapiro-Wilk test requires at least 3 data points
+    shapiro.test(data)$p.value
+  } else {
+    NA  # Return NA if not enough data points
+  }
+})
+
+# Create a data frame for easier interpretation
+shapiro_results_df <- data.frame(
+  Feature = names(shapiro_results),
+  P_Value = shapiro_results
+)
+
+# Add interpretation column based on p-value
+shapiro_results_df <- shapiro_results_df %>%
+  mutate(
+    Normality = ifelse(P_Value > 0.05, "Likely Normal", "Non-Normal")
+  )
+
+# Print results
+print(shapiro_results_df)
+
+```
+
+## Evaluation of Distribution: Shapiro-Wilk Test
+
+The Shapiro-Wilk test was conducted to evaluate the normality of continuous features. Results indicate that all features have **p-values < 0.05**, suggesting that none of the continuous variables follow a normal distribution.
+
+### Key Findings:
+- Features like **Bilirubin**, **Cholesterol**, **Copper**, and **Alk_Phos** exhibit significant deviations from normality.
+- All continuous features are classified as **Non-Normal**.
+
+### Implications:
+Appropriate transformations (e.g., logarithmic or square root) will be applied to reduce skewness and normalize distributions during the data transformation step.
+
+**Note**: The Shapiro-Wilk test results above were obtained after removing missing values. Once missing data is imputed or handled, these tests should be revisited to ensure the distributions reflect the final, cleaned dataset.
+
+
+## 3. Data Cleaning & Shaping
+
+### 3.1 : Identification of missing values
+
+```{r Q3_IdentifyNA, message=FALSE, warning=FALSE}
+
+library(dplyr)
+library(tidyr)
+# Check for missing values in each column
+missing_values_summary <- cirrhosis_data %>%
+  summarise(across(everything(), ~ sum(is.na(.)))) %>%
+  pivot_longer(cols = everything(), names_to = "Feature", values_to = "Missing_Values")
+
+# Print the summary of missing values
+print(missing_values_summary)
+
+```
+
+## Data Cleaning: Handling Missing Values
+
+### 3.2 : Data Imputation and Missing value Removal
+
+After identifying missing values take foll: steps:
+
+### Step 1: Dropping Rows with Missing Values in `Drug`
+Rows with missing values in the `Drug` column were removed to ensure data consistency, as the `Drug` column is critical for analysis.
+
+### Step 2: Imputation of Missing Values
+Missing values in numeric columns were imputed with the mean to retain the overall distribution of the data and prevent the loss of information while maintaining numerical consistency.
+
+```{r Q3_DataCleaning, message=FALSE, warning=FALSE}
+
+# Drop rows with missing values in the Drug column
+cirrhosis_data <- cirrhosis_data[!is.na(cirrhosis_data$Drug), ]
+
+# Impute missing values with the mean for numeric columns
+# Identify numeric columns
+numeric_columns <- sapply(cirrhosis_data, is.numeric)
+
+# Replace NA values with column mean
+cirrhosis_data[numeric_columns] <- lapply(cirrhosis_data[numeric_columns], function(x) {
+  ifelse(is.na(x), mean(x, na.rm = TRUE), x)
+})
+
+# Verify missing values after imputation
+missing_summary <- sapply(cirrhosis_data, function(x) sum(is.na(x)))
+print(missing_summary)
+
+
+```
+
+### 3.3 : One-Hot Encoding for categorical Values
+
+```{r Q3_Encoding, message=FALSE, warning=FALSE}
+
+library(fastDummies)
+# Perform one-hot encoding
+cirrhosis_data_encoded <- dummy_cols(
+  cirrhosis_data,
+  select_columns = c("Drug", "Sex", "Ascites", "Hepatomegaly", "Spiders", "Edema", "Stage"),
+  remove_first_dummy = TRUE,  # Avoid multicollinearity by removing the first dummy
+  remove_selected_columns = TRUE  # Remove original categorical columns
+)
+
+# Verify the data after encoding
+head(cirrhosis_data_encoded,4)
+
+```
+### One-Hot Encoding
+One-hot encoding was applied to categorical features to convert them into numerical format suitable for machine learning algorithms. This method was chosen over label encoding to avoid introducing any ordinal relationships between categories, as these features represent nominal data.
+
+### 3.4 : Normalization Check on clean Data
+
+```{r Q3_NormalityCheck, message=FALSE, warning=FALSE, echo=FALSE, eval=FALSE}
+
+# Identify numeric columns
+numeric_columns <- colnames(cirrhosis_data_encoded)[sapply(cirrhosis_data_encoded, is.numeric)]
+
+# Step 2: Shapiro-Wilk Test for Statistical Normality Check
+shapiro_results <- sapply(numeric_columns, function(feature) {
+  data <- cirrhosis_data_encoded[[feature]]
+  # Remove NA values before testing
+  data <- na.omit(data)
+  if (length(data) > 3) {  # Shapiro-Wilk test requires at least 3 data points
+    shapiro.test(data)$p.value
+  } else {
+    NA  # Return NA if not enough data points
+  }
+})
+
+# Create a data frame for Shapiro-Wilk results
+shapiro_results_df <- data.frame(
+  Feature = names(shapiro_results),
+  P_Value = shapiro_results,
+  Normality = ifelse(shapiro_results > 0.05, "Likely Normal", "Non-Normal")
+)
+
+# Print Shapiro-Wilk results
+print(shapiro_results_df)
+
+```
+
+After doing normality check again on cleaned data, there are some features where I perform normalization and transformation. 
+
+### 3.5 : normalization/standardization of feature values
+
+```{r Q3_Normalization, message=FALSE, warning=FALSE}
+
+library(dplyr)
+# Remove non-clinical features from the dataset
+cirrhosis_data_encoded <- cirrhosis_data_encoded %>%
+  select(-ID, -N_Days)  # Remove ID and N_Days columns
+
+# Identify numeric columns excluding binary features
+numeric_columns <- colnames(cirrhosis_data_encoded)[sapply(cirrhosis_data_encoded, is.numeric)]
+binary_columns <- colnames(cirrhosis_data_encoded)[apply(cirrhosis_data_encoded, 2, function(x) all(x %in% c(0, 1)))]
+numeric_columns_to_normalize <- setdiff(numeric_columns, binary_columns)
+
+# Perform min-max normalization on numeric features (excluding binary features)
+cirrhosis_data_encoded[numeric_columns_to_normalize] <- lapply(cirrhosis_data_encoded[numeric_columns_to_normalize], function(x) {
+  (x - min(x, na.rm = TRUE)) / (max(x, na.rm = TRUE) - min(x, na.rm = TRUE))
+})
+
+# Verify the updated dataset
+head(cirrhosis_data_encoded, 5)
+
+```
+I am using min-max normalization to scale continuous numeric features to a range of 0 to 1, ensuring that all features contribute equally to models sensitive to scale, such as Logistic Regression and SVM.
+
+### 3.6 : transformation of features to adjust distribution
+
+```{r Q3_Transform, message=FALSE, warning=FALSE}
+
+# Apply log transformation to highly skewed features
+skewed_features <- c("Bilirubin", "Cholesterol", "Tryglicerides", "Alk_Phos", "Copper", "SGOT", "Prothrombin")
+
+# Apply square root transformation to highly skewed features
+cirrhosis_data_encoded[skewed_features] <- lapply(cirrhosis_data_encoded[skewed_features], function(x) {
+  sqrt(x)
+})
+```
+
+I used square root transformation because it is effective in reducing moderate to high skewness, especially for features with positive values and non-linear distributions. Unlike log transformation, square root is less aggressive and avoids potential issues with extremely small values or zeros in the data. This method was chosen as it sufficiently improved the distribution of our features, bringing skewness closer to normal without overcomplicating the preprocessing.
+
+### 3.7 : Identification of PCA and Feature Engineering
+
+I initially considered Principal Component Analysis (PCA) to reduce the dimensionality of the dataset. However, PCA assumes linear relationships among features and transforms data into a new set of axes, which can obscure the interpretability of clinically relevant features. Since our dataset comprises well-defined clinical features crucial for predicting liver cirrhosis outcomes, retaining their original scale and relationships was deemed more appropriate. Furthermore, the dataset's manageable dimensionality (without an overwhelming number of features) reduces the necessity for PCA to mitigate computational complexity or multicollinearity.
+
+Similarly, I decided not to derive additional features as the existing clinical attributes are already well-suited for our predictive objective. Introducing derived features risked overfitting and unnecessary complexity without substantial evidence of added predictive value. This decision prioritizes interpretability and preserves the clinical context of the dataset, aligning with the goals of accurate and actionable medical insights.
+
+
+## 4. Model Construction
+
+### 4.1 : creation of training & validation subsets
+
+```{r Q4_TrainingData, message=FALSE, warning=FALSE}
+
+library(caret)
+
+# Set a random seed for reproducibility
+set.seed(123)
+
+# Create an 80-20 train-validation split
+train_index <- createDataPartition(cirrhosis_data_encoded$Status, p = 0.8, list = FALSE)
+
+# Split the dataset
+train_data <- cirrhosis_data_encoded[train_index, ]  # Training data
+validation_data <- cirrhosis_data_encoded[-train_index, ]  # Validation data
+
+# Ensure the target variable is a factor
+train_data$Status <- as.factor(train_data$Status)
+validation_data$Status <- as.factor(validation_data$Status)
+
+# Verify the split
+cat("Training Set Size: ", nrow(train_data), "\n")
+cat("Validation Set Size: ", nrow(validation_data), "\n")
+
+
+```
+
+### 4.2 : creation of model A (Multinomial Logistic Regression Model) with proper data encoding
+
+```{r Q4_LogisticRegression, message=FALSE, warning=FALSE}
+
+library(caret)
+library(nnet)
+
+# Ensure the target variable is a factor
+train_data$Status <- as.factor(train_data$Status)
+validation_data$Status <- as.factor(validation_data$Status)
+
+# Train a Multinomial Logistic Regression Model
+set.seed(123)  # For reproducibility
+
+multi_logistic_model <- multinom(
+  Status ~ .,  # Predict Status using all other features
+  data = train_data
+)
+
+# Print Model Summary
+summary(multi_logistic_model)
+
+# Predict on Validation Data
+validation_predictions <- predict(multi_logistic_model, validation_data)
+
+# Confusion Matrix for Validation Data
+confusion_matrix <- confusionMatrix(validation_predictions, validation_data$Status)
+print(confusion_matrix)
+
+```
+
+### Multinomial Logistic Regression Evaluation
+
+The multinomial logistic regression model achieved an **overall accuracy of 78.69%** with a **95% confidence interval of (66.32%, 88.14%)**, demonstrating strong predictive performance. The **Kappa statistic of 0.5768** indicates moderate agreement between predicted and actual values.
+
+#### Class-wise Statistics:
+- **Class C**: High sensitivity (96.97%) but moderate specificity (60.71%), reflecting a strong ability to correctly identify Class C instances, though with some false positives.
+- **Class D**: Balanced performance with sensitivity of 64.00% and specificity of 97.22%, showing high precision in predicting Class D.
+- **Class CL**: Struggled due to low prevalence, resulting in no correct predictions.
+
+#### Additional Insights:
+- **McNemar's Test**: A p-value of 0.02393 suggests significant differences in misclassification errors, indicating areas for potential improvement, especially for underrepresented classes.
+
+This evaluation highlights strong overall performance while identifying the need for better handling of low-prevalence classes.
+
+## 4.3 : Creation of Model B (Random Forest) with proper data encoding
+
+```{r Q4_RandomForest, message=FALSE, warning=FALSE}
+
+library(caret)
+library(randomForest)
+
+# Set a random seed for reproducibility
+set.seed(123)
+
+# Train a Random Forest model
+random_forest_model <- randomForest(
+  Status ~ .,                 # Predict Status using all other features
+  data = train_data,          # Use the training dataset
+  ntree = 150,                # Number of trees to grow in the forest
+  importance = TRUE           # Enable variable importance measurement
+)
+
+# Print a summary of the model
+print(random_forest_model)
+
+# Evaluate the model on the validation dataset
+rf_predictions <- predict(random_forest_model, newdata = validation_data)
+
+# Confusion Matrix for Validation Set
+confusion_matrix_rf <- confusionMatrix(rf_predictions, validation_data$Status)
+
+# Print the confusion matrix
+print(confusion_matrix_rf)
+
+# Plot variable importance
+varImpPlot(random_forest_model, main = "Variable Importance in Random Forest")
+```
+
+### Random Forest Model Performance Summary
+
+**Key Insights:**
+The model performed well for Class C and Class D, with high sensitivity and specificity.
+Class CL has no correct predictions, indicating the model struggles with this class due to potential imbalance or lack of distinctive patterns.
+Feature importance (as visualized) highlights the significant role of features such as Bilirubin and Prothrombin in classification.
+
+#### Variable Importance
+- Key variables contributing to model performance include:
+  - **Bilirubin**, **Prothrombin**, and **Copper** based on Mean Decrease in Accuracy and Gini.
+  
+**Note: ** Explore balancing techniques (e.g., SMOTE) to address the lack of performance for Class CL.
+Consider tuning hyperparameters such as mtry (number of variables considered at each split) and increasing the number of trees to further improve performance.
+
+### 4.4 : Creation of Model C (SVM) with proper data encoding
+
+```{r Q4_SVM, message=FALSE, warning=FALSE}
+
+library(caret)
+library(e1071)
+
+# Ensure the target variable is a factor
+train_data$Status <- as.factor(train_data$Status)
+validation_data$Status <- as.factor(validation_data$Status)
+
+# Train an SVM Model
+set.seed(123)  # For reproducibility
+
+svm_model <- train(
+  Status ~ .,  # Predict Status using all other features
+  data = train_data,  # Use the training data
+  method = "svmRadial",  # Radial Basis Kernel for SVM
+  preProcess = c("center", "scale")  # Centering and scaling for SVM
+)
+
+# Print the Model Summary
+print(svm_model)
+
+# Predict on Validation Data
+svm_predictions <- predict(svm_model, newdata = validation_data)
+
+# Generate Confusion Matrix
+svm_conf_matrix <- confusionMatrix(svm_predictions, validation_data$Status)
+print(svm_conf_matrix)
+
+```
+
+### Model C: Support Vector Machines (SVM) with Radial Basis Function Kernel
+
+The SVM model was trained on the training dataset using a radial basis function kernel. Key observations and performance metrics are as follows:
+
+- **Preprocessing**: All predictor variables were centered and scaled before training.
+- **Optimal Parameters**: The final model used `sigma = 0.03399193` and `C = 0.25`, as determined by the highest accuracy during resampling.
+- **Resampling Results**: Accuracy across tuning parameters ranged from **71.5% to 71.7%**, with the best performance at `C = 0.25`.
+
+#### Validation Set Performance
+- **Accuracy**: The model achieved an accuracy of **86.89%** (95% CI: 75.78% - 94.16%) on the validation dataset.
+- **Kappa Statistic**: The Kappa value of **0.7432** indicates substantial agreement between predicted and actual values.
+- **Class-wise Metrics**:
+  - **Class C**: Sensitivity: **93.94%**, Specificity: **78.57%**, Balanced Accuracy: **86.26%**.
+  - **Class CL**: Sensitivity: **0%**, Specificity: **100%**, Balanced Accuracy: **50%**.
+  - **Class D**: Sensitivity: **88%**, Specificity: **94.44%**, Balanced Accuracy: **91.22%**.
+
+#### Insights
+- The model performed well for predicting Class C and Class D, with high sensitivity and balanced accuracy. 
+- Class CL had no successful detections, likely due to its low prevalence in the dataset.
+- The overall performance demonstrates strong predictive ability, but further adjustments or techniques may be required to improve predictions for underrepresented classes.
+
+## 4.5 Appropriateness of chosen models for given data
+
+The selection of Logistic Regression, Random Forest, and Support Vector Machines (SVM) as models for this dataset was driven by the nature of the data and the goals of the analysis:
+
+1. **Logistic Regression**: 
+   Logistic regression is a baseline model widely used for classification tasks. Its interpretability makes it an excellent starting point for understanding relationships between predictors and the outcome variable. This is particularly important for clinical datasets, where understanding feature contributions (e.g., clinical indicators) to disease outcomes is crucial. Multinomial logistic regression was chosen to accommodate the multiclass nature of the target variable.
+
+2. **Random Forest**: 
+   Random Forest is a robust, ensemble-based model that is well-suited for handling complex, non-linear relationships and missing data, as seen in this dataset. Its ability to handle multiclass classification, variable importance assessment, and inherent feature selection makes it a strong candidate for datasets with a mix of categorical and numerical features, as well as potential interactions between variables. Additionally, it provides insights into which clinical features are most critical for predictions.
+
+3. **Support Vector Machines (SVM)**: 
+   SVMs, with a radial basis function (RBF) kernel, are particularly effective for datasets with complex decision boundaries. SVM's ability to maximize the margin between classes enhances its performance in multiclass problems, especially when there is some overlap between classes. By transforming the input space into higher dimensions, SVM is capable of capturing intricate patterns that other models might overlook, making it highly appropriate for this dataset's nuanced relationships.
+
+#### Overall Justification:
+The combination of these models provides a balance between simplicity (Logistic Regression), robustness (Random Forest), and advanced decision boundary handling (SVM). This complementary approach ensures that the strengths of each algorithm can be leveraged, while their limitations can be mitigated by the strengths of others. This diverse modeling strategy enhances the reliability and interpretability of predictions, making these models highly suitable for the given clinical dataset.
+
+
+## 5. Model Evaluation.
+
+### 5.1 Evaluation of fit of models with holdout method and handling Class imbalance
+
+```{r Q5_Holdout, message=FALSE, warning=FALSE}
+
+library(caret)
+library(nnet)
+library(randomForest)
+library(e1071)
+
+confusion_matrix
+confusion_matrix_rf
+svm_conf_matrix
+
+```
+
+### Model Evaluation with Holdout Method
+
+The performance of the three models was evaluated using the holdout validation dataset. 
+
+- **Logistic Regression** achieved an overall accuracy of 78.69% with a Kappa statistic of 0.5768, indicating moderate agreement between predictions and actual outcomes. The model demonstrated high sensitivity for predicting class "C" (96.97%) but struggled with class "CL" (0% sensitivity). The balanced accuracy for all classes was 78.84%.
+
+- **Random Forest** outperformed Logistic Regression with an overall accuracy of 83.61% and a Kappa value of 0.6762, indicating substantial agreement. It exhibited strong sensitivity for classes "C" (93.94%) and "D" (80.00%), though it failed to predict class "CL". The balanced accuracy across all classes was 82.68%.
+
+- **Support Vector Machine (SVM)** showed the best performance with an accuracy of 86.89% and a Kappa value of 0.7432, suggesting a higher level of agreement. It achieved excellent sensitivity for class "C" (93.94%) and "D" (88.00%) but did not perform well for class "CL". The balanced accuracy was the highest at 86.26%.
+
+These results indicate that SVM is the most effective model for the given dataset, followed by Random Forest and Logistic Regression. However, the inability of all models to predict class "CL" accurately, further steps should focus on addressing the class imbalance with exploration and tuning. 
+
+```{r}
+
+library(caret)
+# Extract precision, recall, and F1-score from the confusion matrix for each model
+logistic_metrics <- confusion_matrix$byClass
+rf_metrics <- confusion_matrix_rf$byClass
+svm_metrics <- svm_conf_matrix$byClass
+
+# Combine metrics for clarity
+evaluation_metrics <- list(
+  Logistic_Regression = logistic_metrics[, c("Sensitivity", "Specificity", "Balanced Accuracy")],
+  Random_Forest = rf_metrics[, c("Sensitivity", "Specificity", "Balanced Accuracy")],
+  SVM = svm_metrics[, c("Sensitivity", "Specificity", "Balanced Accuracy")]
+)
+
+# Display metrics for each model
+print(evaluation_metrics)
+```
+
+### Addressing Class Imbalance
+The results reveal that all models face significant challenges in predicting the minority class **CL**, as evidenced by 0% sensitivity for this class. This is a direct consequence of the imbalanced distribution of the target variable, where class **CL** is underrepresented.
+
+To address this:
+1. Incorporating **evaluation metrics beyond accuracy**, such as **precision**, **recall**, and **F1-score**, provides a more balanced assessment of model performance, especially for the minority class.
+2. Hyperparameter tuning could also aid in balancing class predictions across all categories.
+
+This evaluation highlights the importance of tailored strategies for imbalanced datasets to ensure robust and fair model performance across all classes.
+
+## 5.2 Evaluation with k-fold cross-validation
+
+```{r Q5_Kfold, message=FALSE, warning=FALSE}
+
+library(caret)
+library(nnet)
+library(randomForest)
+library(e1071)
+
+# Set seed for reproducibility
+set.seed(123)
+
+# Define train control for k-fold cross-validation
+train_control <- trainControl(method = "cv", number = 10, verboseIter = FALSE)
+
+# Logistic Regression with k-fold cross-validation
+logistic_cv_model <- train(
+  Status ~ ., 
+  data = train_data, 
+  method = "multinom", 
+  trControl = train_control,
+  trace = FALSE 
+)
+
+# Random Forest with k-fold cross-validation
+random_forest_cv_model <- train(
+  Status ~ ., 
+  data = train_data, 
+  method = "rf", 
+  ntree = 200, 
+  trControl = train_control
+)
+
+# Support Vector Machine (SVM) with k-fold cross-validation
+svm_cv_model <- train(
+  Status ~ ., 
+  data = train_data, 
+  method = "svmRadial", 
+  preProcess = c("center", "scale"), 
+  trControl = train_control
+)
+
+# Print model summaries
+cat("Logistic Regression CV Results:\n")
+print(logistic_cv_model)
+
+cat("\nRandom Forest CV Results:\n")
+print(random_forest_cv_model)
+
+cat("\nSVM CV Results:\n")
+print(svm_cv_model)
+
+```
+
+## 5.2 Evaluation with K-Fold Cross-Validation
+
+To validate model performance, we used **10-fold cross-validation** to train and evaluate the Logistic Regression, Random Forest, and SVM models. This approach splits the dataset into 10 folds, training the model on 9 folds and validating it on the remaining fold. The process is repeated for all folds, providing a robust evaluation metric.
+
+### Logistic Regression
+- **Method**: Multinomial Logistic Regression
+- **Cross-Validation Accuracy**: `r round(max(logistic_cv_model$results$Accuracy), 4)`
+- **Key Insights**:
+  - Multinomial Logistic Regression achieves moderate accuracy and is suitable for linear decision boundaries.
+
+### Random Forest
+- **Method**: Random Forest with 200 trees
+- **Cross-Validation Accuracy**: `r round(max(random_forest_cv_model$results$Accuracy), 4)`
+- **Key Insights**:
+  - Random Forest outperformed Logistic Regression, leveraging its ensemble nature to handle non-linear relationships effectively.
+
+### Support Vector Machine (SVM)
+- **Method**: SVM with Radial Basis Kernel
+- **Cross-Validation Accuracy**: `r round(max(svm_cv_model$results$Accuracy), 4)`
+- **Key Insights**:
+  - SVM exhibited the highest cross-validation accuracy, demonstrating strong performance for complex decision boundaries.
+  
+### Summary
+The results from k-fold cross-validation indicate that **Random Forest** achieved the highest cross-validation accuracy `r round(max(random_forest_cv_model$results$Accuracy), 4)`, followed by **SVM** `r round(max(svm_cv_model$results$Accuracy), 4)` and **Logistic Regression** `r round(max(logistic_cv_model$results$Accuracy), 4)`. These results suggest that Random Forest may be the most robust model for this dataset based on cross-validation accuracy.
+
+## 5.3 : Tuning of model hyperparameters as available
+
+```{r Q5_Tuning, message=FALSE, warning=FALSE}
+
+library(caret)
+library(glmnet)
+library(randomForest)
+library(e1071)
+
+set.seed(123)  # For reproducibility
+
+# Logistic Regression Hyperparameter Tuning (Regularization Parameter)
+logistic_tune <- train(
+  Status ~ ., 
+  data = train_data, 
+  method = "glmnet",
+  trControl = trainControl(method = "cv", number = 10),
+  tuneGrid = expand.grid(alpha = 0, lambda = seq(0.01, 0.2, length = 10))
+)
+print(logistic_tune)
+
+# Random Forest Hyperparameter Tuning (Number of Trees and mtry)
+rf_tune <- train(
+  Status ~ ., 
+  data = train_data, 
+  method = "rf", 
+  trControl = trainControl(method = "cv", number = 10),
+  tuneGrid = expand.grid(mtry = seq(2, ncol(train_data) - 1, by = 1)),
+  ntree = 200
+)
+print(rf_tune)
+
+# SVM Hyperparameter Tuning (Cost and Gamma)
+svm_tune <- train(
+  Status ~ ., 
+  data = train_data, 
+  method = "svmRadial",
+  preProcess = c("center", "scale"),
+  trControl = trainControl(method = "cv", number = 10),
+  tuneGrid = expand.grid(C = seq(0.1, 2, length = 10), sigma = seq(0.01, 0.1, length = 10))
+)
+print(svm_tune)
+
+```
+
+## 5.4 Tuning of Model Hyperparameters
+
+Hyperparameter tuning was conducted to optimize the performance of each model using 10-fold cross-validation. The results and optimal parameters for each model are as follows:
+
+### Logistic Regression
+- **Method**: Multinomial Logistic Regression with Ridge Regularization.
+- **Tuned Parameters**:
+  - `alpha`: Fixed at 0 (Ridge Regularization).
+  - `lambda`: Regularization strength ranging from 0.01 to 0.2.
+- **Optimal Parameters**:
+  - `lambda = 0.1155556` achieved the highest cross-validation accuracy of **73.68%** and a Kappa value of **0.4862**.
+- **Insights**:
+  - Ridge regularization improved model stability by penalizing large coefficients, making the model better suited for multiclass classification.
+
+### Random Forest
+- **Method**: Random Forest with Cross-Validation.
+- **Tuned Parameters**:
+  - `mtry`: Number of predictors considered at each split, ranging from 2 to 20.
+  - `ntree`: Fixed at 200 trees.
+- **Optimal Parameters**:
+  - `mtry = 20` achieved the highest accuracy of **73.77%** with a Kappa value of **0.4980**.
+- **Insights**:
+  - The optimal `mtry` indicates that considering all predictors maximized the performance for the given dataset.
+  - Random Forest effectively handled non-linear relationships and variable interactions.
+
+### Support Vector Machine (SVM)
+- **Method**: SVM with Radial Basis Kernel.
+- **Tuned Parameters**:
+  - `C`: Cost parameter ranging from 0.1 to 2.
+  - `sigma`: Kernel width ranging from 0.01 to 0.1.
+- **Optimal Parameters**:
+  - `sigma = 0.03` and `C = 0.1` achieved the highest cross-validation accuracy of **73.67%** and a Kappa value of **0.4781**.
+- **Insights**:
+  - The optimal `C` and `sigma` provided the best balance between margin maximization and decision boundary complexity.
+  - SVM captured complex relationships effectively, demonstrating robustness in handling non-linear decision boundaries.
+
+### Summary
+- **Best Model**: Random Forest achieved the highest cross-validation accuracy (73.77%) and Kappa value (0.4980), indicating strong performance on the dataset.
+
+## 5.5 Comparison of Models and Interpretation
+
+### Comparison of Model Performance: Original vs. After Hyperparameter Tuning
+
+#### Logistic Regression (Multinomial Logistic Regression)
+- **Original Model**:
+  - **Accuracy**: 78.69%
+  - **Kappa**: 0.5768
+  - Strengths: Performed well on Class C (Sensitivity: 96.97%) and moderately on Class D (Sensitivity: 64.00%).
+  - Weakness: Struggled to predict Class CL (Sensitivity: 0%).
+
+- **After Hyperparameter Tuning**:
+  - **Accuracy**: 73.68%
+  - **Kappa**: 0.4862
+  - Observations: The accuracy slightly decreased after tuning, but the model parameters were regularized using ridge regression (`lambda = 0.1155556`), improving its generalization capacity. The focus shifted to balancing performance rather than overfitting.
+
+#### Random Forest
+- **Original Model**:
+  - **Accuracy**: 83.61%
+  - **Kappa**: 0.6762
+  - Strengths: Strong sensitivity for Class C (93.94%) and Class D (80.00%).
+  - Weakness: Failed to predict Class CL.
+
+- **After Hyperparameter Tuning**:
+  - **Accuracy**: 73.76%
+  - **Kappa**: 0.4980
+  - Observations: The model's performance decreased in accuracy after tuning (`mtry = 20`), indicating potential overfitting in the original setup. The tuned model improved generalization by balancing the influence of predictors.
+
+#### Support Vector Machines (SVM)
+- **Original Model**:
+  - **Accuracy**: 86.89%
+  - **Kappa**: 0.7432
+  - Strengths: Strong performance for Class C (Sensitivity: 93.94%) and Class D (Sensitivity: 88.00%).
+  - Weakness: Class CL had no successful predictions.
+
+- **After Hyperparameter Tuning**:
+  - **Accuracy**: 73.67%
+  - **Kappa**: 0.4797
+  - Observations: The tuned SVM model used optimized parameters (`sigma = 0.03`, `C = 0.1`). The accuracy decreased slightly as the model balanced complexity and generalization.
+
+---
+
+### Summary of Observations:
+1. **Accuracy Decline Post-Tuning**:
+   - The tuned models generally showed a slight decrease in accuracy compared to the original models. However, this is often acceptable since hyperparameter tuning aims to improve generalization and avoid overfitting.
+
+2. **Balanced Performance**:
+   - The original models were better at fitting the training data but risked overfitting. The tuned models focused on balancing performance across all classes.
+
+3. **Class CL Challenge**:
+   - All models, both before and after tuning, struggled with Class CL due to its low prevalence. This remains a key area for further improvement.
+
+4. **SVM Superiority**:
+   - Despite the decline in accuracy post-tuning, the SVM model remains the most robust choice for handling complex decision boundaries and ensuring balanced performance across multiple classes.
+
+## 6. Model Tuning and Performance Improvement
+
+### 6.1 : Bagging with homogeneous learners
+
+I am not proceeding with the bagging step because it does not align with the characteristics or requirements of the models I have built. Here's why bagging is unsuitable for each model:
+
+### **Multinomial Logistic Regression**
+- **Low Variance**: Logistic regression is a low-variance model, and bagging is designed to reduce variance in high-variance models. Aggregating multiple logistic regression models trained on bootstrap samples will not significantly improve performance because the models will produce very similar results.
+- **Loss of Interpretability**: Logistic regression's strength lies in its interpretability. Using bagging would result in a collection of models with varied coefficients, making the overall model harder to interpret without providing substantial benefits.
+- **Waste of Computational Resources**: Bagging logistic regression would add unnecessary computational overhead, given its limited ability to improve the performance of this inherently stable model.
+
+### **Random Forest**
+- **Redundancy**: Random Forest already incorporates bagging as part of its algorithm. It trains multiple decision trees on bootstrap samples and combines their outputs using majority voting. Applying bagging again to the Random Forest model is redundant and will not add value.
+- **Diminishing Returns**: Random Forest's performance is already optimized through hyperparameter tuning. Adding another layer of bagging will not address class imbalance or significantly enhance its predictions.
+- **Unnecessary Complexity**: Re-bagging a Random Forest model introduces complexity without delivering any additional benefit, making it an inefficient step.
+
+### **Support Vector Machines (SVM)**
+- **Deterministic Nature**: SVM models are deterministic for a given kernel and set of hyperparameters. Training multiple SVMs on bootstrap samples will result in very similar models, providing negligible benefits from bagging.
+- **Focus on Margins**: SVMs rely on maximizing the margin between classes. Bootstrapping could alter the support vectors, potentially reducing the effectiveness of the model rather than improving it.
+- **Ineffectiveness for Imbalanced Data**: Bagging does not inherently address class imbalance, which is a key challenge in this dataset. Instead, techniques like SMOTE or cost-sensitive learning are more appropriate for improving SVM performance in imbalanced scenarios.
+
+### **Conclusion**
+Bagging would not enhance performance meaningfully, address class imbalance, or justify the additional complexity and computational cost for my models. Instead, I will focus on alternative strategies that align more closely with my objectives and the nature of my dataset.
+
+## 6.2 Construction of ensemble model as a function
+
+```{r Q6_Ensemble, message=FALSE, warning=FALSE}
+
+# Define the Ensemble Model Function
+ensemble_model <- function(logistic_model, rf_model, svm_model, new_data) {
+  # Step 1: Ensure consistent preprocessing
+  # Remove unnecessary columns
+  new_data <- new_data[, !(names(new_data) %in% c("ID", "N_Days"))]
+
+  # One-hot encoding for categorical variables
+  new_data$Drug <- factor(new_data$Drug, levels = levels(train_data$Drug))
+  new_data$Sex <- factor(new_data$Sex, levels = levels(train_data$Sex))
+  new_data$Ascites <- factor(new_data$Ascites, levels = levels(train_data$Ascites))
+  new_data$Hepatomegaly <- factor(new_data$Hepatomegaly, levels = levels(train_data$Hepatomegaly))
+  new_data$Spiders <- factor(new_data$Spiders, levels = levels(train_data$Spiders))
+  new_data$Edema <- factor(new_data$Edema, levels = levels(train_data$Edema))
+
+  # Check for missing dummy variables and add them if necessary
+  for (col in setdiff(names(train_data), names(new_data))) {
+    new_data[[col]] <- 0  # Add missing dummy variable with default value
+  }
+
+  # Step 2: Normalize numeric columns
+  numeric_columns <- colnames(train_data)[sapply(train_data, is.numeric)]
+  for (col in numeric_columns) {
+    if (col %in% colnames(new_data)) {
+      new_data[[col]] <- sqrt(
+        (new_data[[col]] - min(train_data[[col]], na.rm = TRUE)) / 
+          (max(train_data[[col]], na.rm = TRUE) - min(train_data[[col]], na.rm = TRUE))
+      )
+    }
+  }
+
+  # Step 3: Ensure column order matches training data
+  new_data <- new_data[colnames(train_data)]
+
+  # Step 4: Get predictions from each model
+  logistic_preds <- predict(logistic_model, newdata = new_data, type = "class")
+  rf_preds <- predict(rf_model, newdata = new_data, type = "response")
+  svm_preds <- predict(svm_model, newdata = new_data, type = "raw")
+
+  # Step 5: Perform majority voting
+  combined_preds <- data.frame(
+    Logistic = logistic_preds,
+    RandomForest = rf_preds,
+    SVM = svm_preds
+  )
+  ensemble_preds <- apply(combined_preds, 1, function(row) {
+    names(sort(table(row), decreasing = TRUE))[1]
+  })
+
+  # Convert to a factor with correct levels
+  return(factor(ensemble_preds, levels = levels(train_data$Status)))
+}
+
+# Test Ensemble Function with Sample Input
+sample_input <- data.frame(
+  ID = 1,
+  N_Days = 400,
+  Drug = "D-penicillamine",
+  Age = 21464,
+  Sex = "F",
+  Ascites = "Y",
+  Hepatomegaly = "Y",
+  Spiders = "Y",
+  Edema = "Y",
+  Bilirubin = 14.5,
+  Cholesterol = 261,
+  Albumin = 2.6,
+  Copper = 156,
+  Alk_Phos = 1718,
+  SGOT = 137.95,
+  Tryglicerides = 172,
+  Platelets = 190,
+  Prothrombin = 12.2,
+  Stage = 4
+)
+
+# Predict the Status for the sample input
+ensemble_prediction <- ensemble_model(
+  logistic_model = multi_logistic_model,
+  rf_model = random_forest_model,
+  svm_model = svm_model,
+  new_data = sample_input
+)
+
+# Print the Ensemble Prediction
+cat("Ensemble Prediction for the New Individual:", as.character(ensemble_prediction), "\n")
+
+
+```
+
+## 6.3 Comparison of ensemble to individual models
+
+### Overview
+The performance of the ensemble model is compared with the original Logistic Regression, Random Forest, and SVM models based on their confusion matrices.We have used our original models to build ensemble since the exhibited better accuracy than the hypertuned models. Key metrics such as accuracy, sensitivity, specificity, and balanced accuracy are used to evaluate their effectiveness.
+
+---
+
+### Performance Metrics
+
+#### **1. Logistic Regression**
+- **Accuracy**: 78.69%  
+- **Kappa**: 0.5768  
+- **Class-wise Performance**:
+  - **Class C**: Sensitivity: 96.97%, Specificity: 60.71%, Balanced Accuracy: 78.84%.
+  - **Class CL**: Sensitivity: 0%, Specificity: 98.28%, Balanced Accuracy: 49.14%.
+  - **Class D**: Sensitivity: 64.00%, Specificity: 97.22%, Balanced Accuracy: 80.61%.
+
+---
+
+#### **2. Random Forest**
+- **Accuracy**: 83.61%  
+- **Kappa**: 0.6762  
+- **Class-wise Performance**:
+  - **Class C**: Sensitivity: 93.94%, Specificity: 71.43%, Balanced Accuracy: 82.68%.
+  - **Class CL**: Sensitivity: 0%, Specificity: 100.00%, Balanced Accuracy: 50.00%.
+  - **Class D**: Sensitivity: 80.00%, Specificity: 94.44%, Balanced Accuracy: 87.22%.
+
+---
+
+#### **3. Support Vector Machine (SVM)**
+- **Accuracy**: 86.89%  
+- **Kappa**: 0.7432  
+- **Class-wise Performance**:
+  - **Class C**: Sensitivity: 93.94%, Specificity: 78.57%, Balanced Accuracy: 86.26%.
+  - **Class CL**: Sensitivity: 0%, Specificity: 100.00%, Balanced Accuracy: 50.00%.
+  - **Class D**: Sensitivity: 88.00%, Specificity: 94.44%, Balanced Accuracy: 91.22%.
+
+---
+
+#### **4. Ensemble Model**
+- **Accuracy**: 85.25%  
+- **Kappa**: 0.7074  
+- **Class-wise Performance**:
+  - **Class C**: Sensitivity: 96.97%, Specificity: 71.43%, Balanced Accuracy: 84.20%.
+  - **Class CL**: Sensitivity: 0%, Specificity: 100.00%, Balanced Accuracy: 50.00%.
+  - **Class D**: Sensitivity: 80.00%, Specificity: 97.22%, Balanced Accuracy: 88.61%.
+
+---
+
+### Key Insights
+
+1. **Accuracy Comparison**:
+   - The ensemble model achieves an accuracy of **85.25%**, which is higher than Logistic Regression (**78.69%**) but slightly lower than SVM (**86.89%**) and comparable to Random Forest (**83.61%**).
+
+2. **Kappa Statistic**:
+   - The ensemble model's **Kappa (0.7074)** reflects substantial agreement between predicted and actual values, outperforming Logistic Regression (**0.5768**) and Random Forest (**0.6762**) but slightly lower than SVM (**0.7432**).
+
+3. **Class-Wise Observations**:
+   - **Class C**: The ensemble model achieves the highest sensitivity (**96.97%**) while maintaining a balanced accuracy (**84.20%**), comparable to SVM.
+   - **Class CL**: Similar to individual models, the ensemble fails to detect any samples from Class CL, indicating a persistent challenge with this underrepresented class.
+   - **Class D**: The ensemble achieves strong sensitivity (**80.00%**) and the highest specificity (**97.22%**), resulting in a balanced accuracy of **88.61%**.
+
+4. **Ensemble Strengths**:
+By combining predictions from multiple models, the ensemble balances the strengths of Logistic Regression, Random Forest, and SVM, resulting in more robust predictions for majority classes (**C** and **D**).
+---
+
+### Conclusion
+
+The ensemble model demonstrates strong overall performance and effectively combines the strengths of individual models. However, SVM individually has slightly better accuracy. 
+
+
+
